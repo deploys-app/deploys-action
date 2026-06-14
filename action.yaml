@@ -1,35 +1,484 @@
 name: Deploy to Deploys.app
-description: Deploy docker image to deploys.app
+description: >-
+  Deploy to deploys.app via the deployment.deploy API. Supports every deploy
+  argument the API accepts (image/site, networking, scaling, env, volumes,
+  resources, access control, sidecars, …). Authenticate with a DEPLOYS_TOKEN or
+  a service-account email/key — no CLI download, pure bash + curl.
 author: Deploys.app
 branding:
   color: purple
   icon: cloud
+
 inputs:
+  # --- target (required) ----------------------------------------------------
   project:
     description: Project ID
     required: true
   location:
-    description: Deploy Location ID
+    description: Deploy location ID (e.g. gke.cluster-rcf2)
     required: true
   name:
-    description: Deployment Name
+    description: Deployment name
     required: true
+
+  # --- artifact -------------------------------------------------------------
   image:
-    description: Docker Image to deploy
-    required: true
-  port:
-    description: Deployment Port
+    description: >-
+      Container image to deploy (e.g. ghcr.io/owner/repo@sha256:...). Required
+      for container deployments; must be empty for type=Static.
     required: false
+    default: ''
+  site:
+    description: >-
+      Static site release reference (site://bucket/project/name@<sha>). Required
+      for type=Static; must be empty for container deployments.
+    required: false
+    default: ''
+  siteManifestDigest:
+    description: Digest of the static-site manifest for the release (type=Static).
+    required: false
+    default: ''
+
+  # --- type & networking ----------------------------------------------------
   type:
-    description: Deployment Type
+    description: >-
+      Deployment type: WebService, Worker, CronJob, TCPService,
+      InternalTCPService, or Static. Optional when updating an existing
+      deployment (left unset = unchanged).
     required: false
+    default: ''
+  port:
+    description: Service port. Required for WebService, TCPService, InternalTCPService.
+    required: false
+    default: ''
+  protocol:
+    description: 'WebService protocol: http, https, or h2c (WebService only).'
+    required: false
+    default: ''
+  internal:
+    description: Run a WebService as internal-only (true/false, WebService only).
+    required: false
+    default: ''
+
+  # --- scaling --------------------------------------------------------------
   minReplicas:
-    description: Minimum Replica
+    description: Autoscale minimum replicas (0-20).
     required: false
+    default: ''
   maxReplicas:
-    description: Maximum Replica
+    description: Autoscale maximum replicas (0-20).
     required: false
+    default: ''
+
+  # --- environment ----------------------------------------------------------
+  env:
+    description: >-
+      Environment variables, one KEY=VALUE per line. Replaces the whole env set.
+    required: false
+    default: ''
+  addEnv:
+    description: Env vars to add to the previous revision, one KEY=VALUE per line.
+    required: false
+    default: ''
+  removeEnv:
+    description: Env var keys to remove, one per line or comma-separated.
+    required: false
+    default: ''
+  envGroups:
+    description: >-
+      Env groups to attach (replaces the set), one per line or comma-separated.
+      Each must already exist in the project.
+    required: false
+    default: ''
+  addEnvGroups:
+    description: Env groups to add, one per line or comma-separated.
+    required: false
+    default: ''
+  removeEnvGroups:
+    description: Env groups to remove, one per line or comma-separated.
+    required: false
+    default: ''
+
+  # --- container ------------------------------------------------------------
+  command:
+    description: Entrypoint override, one token per line (replaces the image CMD).
+    required: false
+    default: ''
+  args:
+    description: Arguments override, one token per line.
+    required: false
+    default: ''
+  workloadIdentity:
+    description: Workload identity name to bind to the deployment.
+    required: false
+    default: ''
+  pullSecret:
+    description: Pull secret name for a private image registry.
+    required: false
+    default: ''
+
+  # --- scheduling -----------------------------------------------------------
+  schedule:
+    description: Cron schedule, 5 fields (CronJob only), e.g. "0 2 * * *".
+    required: false
+    default: ''
+  ttl:
+    description: >-
+      Auto-delete TTL. Integer seconds, or a duration <n>s|m|h|d (e.g. 7d). Set
+      0 to clear an existing TTL; leave empty to keep it unchanged.
+    required: false
+    default: ''
+
+  # --- storage --------------------------------------------------------------
+  diskName:
+    description: Persistent volume name to attach (enables the disk block).
+    required: false
+    default: ''
+  diskMountPath:
+    description: Absolute container path to mount the disk (required with diskName).
+    required: false
+    default: ''
+  diskSubPath:
+    description: Sub-path within the volume to mount (optional, must be relative).
+    required: false
+    default: ''
+  mountData:
+    description: >-
+      Config/data files to mount, as a JSON object mapping absolute container
+      paths to file contents, e.g. {"/etc/app/config.yaml":"key: value"}. JSON
+      is used (not KEY=VALUE) because values are file bodies that may span lines.
+    required: false
+    default: ''
+
+  # --- resources ------------------------------------------------------------
+  cpuRequest:
+    description: CPU request (e.g. 100m, 0.5).
+    required: false
+    default: ''
+  memoryRequest:
+    description: Memory request (e.g. 128Mi, 512Mi).
+    required: false
+    default: ''
+  cpuLimit:
+    description: CPU limit (e.g. 500m, 1).
+    required: false
+    default: ''
+  memoryLimit:
+    description: Memory limit (e.g. 512Mi, 1Gi).
+    required: false
+    default: ''
+
+  # --- access control -------------------------------------------------------
+  accessRequireGoogleLogin:
+    description: >-
+      Require Google login to reach the deployment (true/false). Leave empty to
+      keep the current access policy unchanged; set false to make it public.
+    required: false
+    default: ''
+  accessAllowedEmails:
+    description: >-
+      Allowed emails when access is required, one per line or comma-separated.
+    required: false
+    default: ''
+  accessAllowedDomains:
+    description: >-
+      Allowed email domains when access is required, one per line or
+      comma-separated. Empty + requireGoogleLogin=true allows any Google user.
+    required: false
+    default: ''
+
+  # --- sidecar (cloud sql proxy) --------------------------------------------
+  cloudSqlProxyInstance:
+    description: >-
+      Cloud SQL instance connection name (enables a Cloud SQL Proxy sidecar).
+    required: false
+    default: ''
+  cloudSqlProxyPort:
+    description: Port the Cloud SQL Proxy listens on (default 3300).
+    required: false
+    default: ''
+  cloudSqlProxyCredentials:
+    description: Service-account JSON credentials for the Cloud SQL Proxy.
+    required: false
+    default: ''
+
+  # --- escape hatch ---------------------------------------------------------
+  extraArgs:
+    description: >-
+      Advanced: a JSON object recursively merged into the deployment.deploy
+      request (and overriding the fields above). Use for any argument not yet
+      exposed as a dedicated input.
+    required: false
+    default: ''
+
+  # --- auth & config --------------------------------------------------------
+  token:
+    description: >-
+      Deploys auth token (Bearer). Falls back to the DEPLOYS_TOKEN env var.
+    required: false
+    default: ''
+  authUser:
+    description: >-
+      Service-account email for Basic auth. Falls back to DEPLOYS_AUTH_USER.
+    required: false
+    default: ''
+  authPass:
+    description: >-
+      Service-account key for Basic auth. Falls back to DEPLOYS_AUTH_PASS.
+    required: false
+    default: ''
+  apiEndpoint:
+    description: Deploys.app API endpoint.
+    required: false
+    default: https://api.deploys.app
+
+outputs:
+  url:
+    description: The deployed URL (best-effort; empty if it could not be resolved).
+    value: ${{ steps.deploy.outputs.url }}
+  deployment:
+    description: The deployed deployment name.
+    value: ${{ steps.deploy.outputs.deployment }}
 
 runs:
-  using: node20
-  main: dist/index.js
+  using: composite
+  steps:
+    - id: deploy
+      name: Deploy to Deploys.app
+      shell: bash
+      env:
+        API: ${{ inputs.apiEndpoint }}
+        PROJECT: ${{ inputs.project }}
+        LOCATION: ${{ inputs.location }}
+        NAME: ${{ inputs.name }}
+        IMAGE: ${{ inputs.image }}
+        SITE: ${{ inputs.site }}
+        SITE_MANIFEST_DIGEST: ${{ inputs.siteManifestDigest }}
+        TYPE: ${{ inputs.type }}
+        PORT: ${{ inputs.port }}
+        PROTOCOL: ${{ inputs.protocol }}
+        INTERNAL: ${{ inputs.internal }}
+        MIN_REPLICAS: ${{ inputs.minReplicas }}
+        MAX_REPLICAS: ${{ inputs.maxReplicas }}
+        ENV_LINES: ${{ inputs.env }}
+        ADD_ENV: ${{ inputs.addEnv }}
+        REMOVE_ENV: ${{ inputs.removeEnv }}
+        ENV_GROUPS: ${{ inputs.envGroups }}
+        ADD_ENV_GROUPS: ${{ inputs.addEnvGroups }}
+        REMOVE_ENV_GROUPS: ${{ inputs.removeEnvGroups }}
+        COMMAND: ${{ inputs.command }}
+        ARGS: ${{ inputs.args }}
+        WORKLOAD_IDENTITY: ${{ inputs.workloadIdentity }}
+        PULL_SECRET: ${{ inputs.pullSecret }}
+        SCHEDULE: ${{ inputs.schedule }}
+        TTL: ${{ inputs.ttl }}
+        DISK_NAME: ${{ inputs.diskName }}
+        DISK_MOUNT_PATH: ${{ inputs.diskMountPath }}
+        DISK_SUB_PATH: ${{ inputs.diskSubPath }}
+        MOUNT_DATA: ${{ inputs.mountData }}
+        CPU_REQUEST: ${{ inputs.cpuRequest }}
+        MEMORY_REQUEST: ${{ inputs.memoryRequest }}
+        CPU_LIMIT: ${{ inputs.cpuLimit }}
+        MEMORY_LIMIT: ${{ inputs.memoryLimit }}
+        ACCESS_REQUIRE_GOOGLE_LOGIN: ${{ inputs.accessRequireGoogleLogin }}
+        ACCESS_ALLOWED_EMAILS: ${{ inputs.accessAllowedEmails }}
+        ACCESS_ALLOWED_DOMAINS: ${{ inputs.accessAllowedDomains }}
+        CLOUDSQL_INSTANCE: ${{ inputs.cloudSqlProxyInstance }}
+        CLOUDSQL_PORT: ${{ inputs.cloudSqlProxyPort }}
+        CLOUDSQL_CREDENTIALS: ${{ inputs.cloudSqlProxyCredentials }}
+        EXTRA_ARGS: ${{ inputs.extraArgs }}
+        IN_TOKEN: ${{ inputs.token }}
+        IN_AUTH_USER: ${{ inputs.authUser }}
+        IN_AUTH_PASS: ${{ inputs.authPass }}
+      run: |
+        set -euo pipefail
+
+        API="${API%/}"
+        [ -n "$API" ] || API="https://api.deploys.app"
+
+        # --- auth: inputs win, else inherited env (backward compatible) -------
+        # Token (Bearer) takes precedence; otherwise service-account Basic auth.
+        token="${IN_TOKEN:-${DEPLOYS_TOKEN:-}}"
+        auth_user="${IN_AUTH_USER:-${DEPLOYS_AUTH_USER:-}}"
+        auth_pass="${IN_AUTH_PASS:-${DEPLOYS_AUTH_PASS:-}}"
+        auth=()
+        if [ -n "$token" ]; then
+          auth=(-H "Authorization: Bearer $token")
+        elif [ -n "$auth_user" ] && [ -n "$auth_pass" ]; then
+          auth=(--user "$auth_user:$auth_pass")
+        else
+          echo "::error::no credentials — set DEPLOYS_TOKEN (or the token input), or DEPLOYS_AUTH_USER + DEPLOYS_AUTH_PASS (or authUser/authPass inputs)" >&2
+          exit 1
+        fi
+
+        # --- required ---------------------------------------------------------
+        [ -n "$PROJECT" ]  || { echo "::error::project is required" >&2; exit 1; }
+        [ -n "$LOCATION" ] || { echo "::error::location is required" >&2; exit 1; }
+        [ -n "$NAME" ]     || { echo "::error::name is required" >&2; exit 1; }
+
+        # --- body builder -----------------------------------------------------
+        # Only fields the caller set are sent. The API treats absent fields as
+        # "no change", so an empty input never clobbers existing config — which
+        # is what makes this safe for both create and update.
+        body=$(jq -n --arg project "$PROJECT" --arg location "$LOCATION" --arg name "$NAME" \
+          '{project: $project, location: $location, name: $name}')
+
+        # add_str: merge {k: "<string>"}; add_json: merge {k: <raw JSON>}.
+        # Both no-op on an empty value.
+        add_str()  { [ -n "$2" ] || return 0; body=$(jq --arg k "$1" --arg    v "$2" '. + {($k): $v}' <<<"$body"); }
+        add_json() { [ -n "$2" ] || return 0; body=$(jq --arg k "$1" --argjson v "$2" '. + {($k): $v}' <<<"$body"); }
+
+        # KEY=VALUE lines -> JSON object (blank lines skipped; malformed -> err).
+        kv_json() {
+          jq -Rn '
+            [inputs | select(length > 0)]
+            | if any(test("^[^=]+=") | not)
+              then error("each line must be KEY=VALUE")
+              else map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | from_entries end' <<<"$1"
+        }
+        # newline/comma separated -> JSON array (trimmed, blanks dropped).
+        list_json() {
+          printf '%s' "$1" | tr ',' '\n' \
+            | jq -Rn '[inputs | gsub("^\\s+|\\s+$"; "") | select(length > 0)]'
+        }
+        # newline separated -> JSON array (commas/spaces preserved per element).
+        lines_json() { jq -Rn '[inputs | select(length > 0)]' <<<"$1"; }
+        # normalize a boolean-ish string to "true"/"false"/"" (invalid).
+        to_bool() {
+          case "$(printf '%s' "$1" | tr 'A-Z' 'a-z')" in
+            true|1|yes) echo true ;; false|0|no) echo false ;; *) echo "" ;;
+          esac
+        }
+        # whitespace-only? helper for "did the caller actually set this list".
+        nonblank() { [ -n "${1//[[:space:]]/}" ]; }
+
+        # field wrappers that parse + merge, failing loudly on bad input.
+        add_kv()    { nonblank "$2" || return 0; local j; j=$(kv_json "$2")   || { echo "::error::$1: each line must be KEY=VALUE" >&2; exit 1; }; add_json "$1" "$j"; }
+        add_list()  { nonblank "$2" || return 0; add_json "$1" "$(list_json "$2")"; }
+        add_lines() { nonblank "$2" || return 0; add_json "$1" "$(lines_json "$2")"; }
+        add_int()   { [ -n "$2" ] || return 0; [[ "$2" =~ ^[0-9]+$ ]] || { echo "::error::$1 must be a non-negative integer" >&2; exit 1; }; add_json "$1" "$2"; }
+        add_boolf() { [ -n "$2" ] || return 0; local b; b=$(to_bool "$2"); [ -n "$b" ] || { echo "::error::$1 must be true or false" >&2; exit 1; }; add_json "$1" "$b"; }
+
+        # --- scalars ----------------------------------------------------------
+        add_str  type               "$TYPE"
+        add_str  image              "$IMAGE"
+        add_str  site               "$SITE"
+        add_str  siteManifestDigest "$SITE_MANIFEST_DIGEST"
+        add_str  protocol           "$PROTOCOL"
+        add_str  workloadIdentity   "$WORKLOAD_IDENTITY"
+        add_str  pullSecret         "$PULL_SECRET"
+        add_str  schedule           "$SCHEDULE"
+        add_int  port               "$PORT"
+        add_int  minReplicas        "$MIN_REPLICAS"
+        add_int  maxReplicas        "$MAX_REPLICAS"
+        add_boolf internal          "$INTERNAL"
+
+        # ttl: integer seconds or <n>s|m|h|d; 0 clears, empty = unchanged.
+        if [ -n "$TTL" ]; then
+          if [[ "$TTL" =~ ^[0-9]+$ ]]; then
+            ttl_s="$TTL"
+          elif [[ "$TTL" =~ ^([0-9]+)([smhd])$ ]]; then
+            n="${BASH_REMATCH[1]}"
+            case "${BASH_REMATCH[2]}" in
+              s) ttl_s=$((n)) ;; m) ttl_s=$((n * 60)) ;;
+              h) ttl_s=$((n * 3600)) ;; d) ttl_s=$((n * 86400)) ;;
+            esac
+          else
+            echo "::error::ttl must be an integer (seconds) or <n>s|m|h|d (e.g. 7d)" >&2
+            exit 1
+          fi
+          add_json ttl "$ttl_s"
+        fi
+
+        # --- env (maps + lists) ----------------------------------------------
+        add_kv    env             "$ENV_LINES"
+        add_kv    addEnv          "$ADD_ENV"
+        add_list  removeEnv       "$REMOVE_ENV"
+        add_list  envGroups       "$ENV_GROUPS"
+        add_list  addEnvGroups    "$ADD_ENV_GROUPS"
+        add_list  removeEnvGroups "$REMOVE_ENV_GROUPS"
+
+        # --- container command/args ------------------------------------------
+        add_lines command "$COMMAND"
+        add_lines args     "$ARGS"
+
+        # --- disk -------------------------------------------------------------
+        if [ -n "$DISK_NAME" ]; then
+          disk=$(jq -n --arg name "$DISK_NAME" --arg mp "$DISK_MOUNT_PATH" --arg sp "$DISK_SUB_PATH" \
+            '{name: $name, mountPath: $mp} + (if $sp != "" then {subPath: $sp} else {} end)')
+          add_json disk "$disk"
+        fi
+
+        # --- mountData (raw JSON object) -------------------------------------
+        if nonblank "$MOUNT_DATA"; then
+          jq -e 'type == "object"' >/dev/null 2>&1 <<<"$MOUNT_DATA" \
+            || { echo "::error::mountData must be a JSON object mapping absolute paths to file contents" >&2; exit 1; }
+          add_json mountData "$MOUNT_DATA"
+        fi
+
+        # --- resources --------------------------------------------------------
+        if [ -n "$CPU_REQUEST$MEMORY_REQUEST$CPU_LIMIT$MEMORY_LIMIT" ]; then
+          requests=$(jq -n --arg c "$CPU_REQUEST" --arg m "$MEMORY_REQUEST" \
+            '{} + (if $c != "" then {cpu: $c} else {} end) + (if $m != "" then {memory: $m} else {} end)')
+          limits=$(jq -n --arg c "$CPU_LIMIT" --arg m "$MEMORY_LIMIT" \
+            '{} + (if $c != "" then {cpu: $c} else {} end) + (if $m != "" then {memory: $m} else {} end)')
+          resources=$(jq -n --argjson req "$requests" --argjson lim "$limits" \
+            '{} + (if ($req | length) > 0 then {requests: $req} else {} end) + (if ($lim | length) > 0 then {limits: $lim} else {} end)')
+          add_json resources "$resources"
+        fi
+
+        # --- access -----------------------------------------------------------
+        if [ -n "$ACCESS_REQUIRE_GOOGLE_LOGIN" ]; then
+          rgl=$(to_bool "$ACCESS_REQUIRE_GOOGLE_LOGIN")
+          [ -n "$rgl" ] || { echo "::error::accessRequireGoogleLogin must be true or false" >&2; exit 1; }
+          emails=$(list_json "$ACCESS_ALLOWED_EMAILS")
+          domains=$(list_json "$ACCESS_ALLOWED_DOMAINS")
+          access=$(jq -n --argjson rgl "$rgl" --argjson e "$emails" --argjson d "$domains" \
+            '{requireGoogleLogin: $rgl}
+             + (if ($e | length) > 0 then {allowedEmails: $e} else {} end)
+             + (if ($d | length) > 0 then {allowedDomains: $d} else {} end)')
+          add_json access "$access"
+        fi
+
+        # --- sidecar: cloud sql proxy ----------------------------------------
+        if [ -n "$CLOUDSQL_INSTANCE" ]; then
+          csp=$(jq -n --arg inst "$CLOUDSQL_INSTANCE" --arg port "$CLOUDSQL_PORT" --arg cred "$CLOUDSQL_CREDENTIALS" \
+            '{instance: $inst}
+             + (if $port != "" then {port: ($port | tonumber)} else {} end)
+             + (if $cred != "" then {credentials: $cred} else {} end)') \
+            || { echo "::error::cloudSqlProxyPort must be an integer" >&2; exit 1; }
+          add_json sidecars "$(jq -nc --argjson csp "$csp" '[{cloudSqlProxy: $csp}]')"
+        fi
+
+        # --- escape hatch: recursive-merge raw JSON last (overrides) ----------
+        if nonblank "$EXTRA_ARGS"; then
+          jq -e 'type == "object"' >/dev/null 2>&1 <<<"$EXTRA_ARGS" \
+            || { echo "::error::extraArgs must be a JSON object" >&2; exit 1; }
+          body=$(jq --argjson extra "$EXTRA_ARGS" '. * $extra' <<<"$body")
+        fi
+
+        # --- deploy -----------------------------------------------------------
+        resp=$(curl -sS -X POST "$API/deployment.deploy" \
+          "${auth[@]}" -H 'Content-Type: application/json' -d "$body") \
+          || { echo "::error::could not reach $API/deployment.deploy" >&2; exit 1; }
+        if [ "$(jq -r '.ok' <<<"$resp")" != "true" ]; then
+          echo "::error::deploy failed: $(jq -r '.error.message // "unknown error"' <<<"$resp")" >&2
+          exit 1
+        fi
+        echo "Deployed $NAME -> $PROJECT @ $LOCATION"
+
+        # --- resolve the URL (best-effort) -----------------------------------
+        url=""
+        get=$(curl -sS -X POST "$API/deployment.get" \
+          "${auth[@]}" -H 'Content-Type: application/json' \
+          -d "$(jq -n --arg p "$PROJECT" --arg l "$LOCATION" --arg n "$NAME" \
+            '{project: $p, location: $l, name: $n}')" || true)
+        url=$(jq -r 'if .ok then (.result.url // "") else "" end' <<<"$get" 2>/dev/null || true)
+
+        {
+          echo "url=$url"
+          echo "deployment=$NAME"
+        } >> "$GITHUB_OUTPUT"
+        if [ -n "$url" ]; then
+          echo "URL: $url"
+        fi
