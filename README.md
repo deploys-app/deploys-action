@@ -15,12 +15,19 @@ no CLI to download — and exposes **every** argument the deploy API accepts.
 
 ## Usage
 
-Build and push to our registry (`registry.deploys.app`) and deploy, using a
-single [service account] for both. Images live under
-`registry.deploys.app/<project>/<name>`, and the registry accepts the service
-account's email/key as the `docker login` username/password directly — the same
-`DEPLOYS_AUTH_USER` / `DEPLOYS_AUTH_PASS` you deploy with. The account needs
-`registry.push` and deploy permission on the project.
+This action deploys an image you have already pushed to **any** registry the
+deploy location can pull from — Docker Hub, GHCR, GCR/Artifact Registry, your own
+private registry (pass `pullSecret`), or our built-in `registry.deploys.app`.
+Swap the build-and-push steps below for whatever registry you use; only the
+`image` you hand to the deploy step matters.
+
+The example uses `registry.deploys.app`, which is convenient because one
+[service account] covers both halves: it logs in to the registry via
+`docker/login-action` (the registry takes the account's email/key as the
+`docker login` username/password directly) and authenticates the deploy — the
+same `DEPLOYS_AUTH_USER` / `DEPLOYS_AUTH_PASS`. Images live under
+`registry.deploys.app/<project>/<name>`, and the account needs `registry.push`
+plus deploy permission on the project.
 
 ```yaml
 name: Deploy
