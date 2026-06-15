@@ -15,6 +15,13 @@ no CLI to download — and exposes **every** argument the deploy API accepts.
 
 ## Usage
 
+Build and push to our registry (`registry.deploys.app`) and deploy, using a
+single [service account] for both. Images live under
+`registry.deploys.app/<project>/<name>`, and the registry accepts the service
+account's email/key as the `docker login` username/password directly — the same
+`DEPLOYS_AUTH_USER` / `DEPLOYS_AUTH_PASS` you deploy with. The account needs
+`registry.push` and deploy permission on the project.
+
 ```yaml
 name: Deploy
 on:
@@ -24,26 +31,27 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-      - name: Log in to GitHub Container Registry
+      - name: Log in to registry.deploys.app
         uses: docker/login-action@v3
         with:
-          registry: ghcr.io
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          registry: registry.deploys.app
+          username: ${{ secrets.DEPLOYS_AUTH_USER }}
+          password: ${{ secrets.DEPLOYS_AUTH_PASS }}
       - name: Build and push
         id: docker_build
         uses: docker/build-push-action@v6
         with:
           push: true
-          tags: ghcr.io/${{ github.repository }}:latest
+          tags: registry.deploys.app/PROJECT_ID/DEPLOYMENT_NAME:${{ github.sha }}
       - uses: deploys-app/deploys-action@v1
         with:
           project: PROJECT_ID
           location: gke.cluster-rcf2
           name: DEPLOYMENT_NAME
-          image: ghcr.io/${{ github.repository }}@${{ steps.docker_build.outputs.digest }}
+          image: registry.deploys.app/PROJECT_ID/DEPLOYMENT_NAME@${{ steps.docker_build.outputs.digest }}
           type: WebService
           port: 8080
         env:
@@ -277,3 +285,4 @@ GitHub-hosted Ubuntu runners.
 MIT
 
 [deploys.app]: https://deploys.app
+[service account]: https://docs.deploys.app/access/service-accounts/
